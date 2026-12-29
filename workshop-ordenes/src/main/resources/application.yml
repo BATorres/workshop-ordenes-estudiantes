@@ -1,0 +1,13 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ordenes-cqrs
+
+# Configuracion del projector (adapter de entrada que sincroniza la outbox con el Read Model).
+workshop:
+  projector:
+    # Paso 6: poner en false y reiniciar para "apagar" el projector (el scheduler no se registra).
+    enabled: true
+    interval-ms: 2000

@@ -1,0 +1,327 @@
+openapi: 3.0.3
+info:
+  title: Ordenes CQRS API
+  description: |
+    Servicio de ordenes con CQRS. Los COMMANDS (POST/PUT) escriben en el Write Model y publican un evento
+    en la outbox. Las QUERIES de summary/stats leen del Read Model, que se actualiza de forma asincrona
+    (consistencia eventual): justo despues de un command, esos GET pueden responder 404.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Commands
+  - name: Queries
+  - name: Debug
+paths:
+  /orders:
+    post:
+      tags: [Commands]
+      operationId: createOrder
+      summary: Crea una orden (queda PENDING)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+      responses:
+        '201':
+          description: Orden creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateOrderResponse'
+        '400':
+          description: Regla de validacion incumplida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /orders/{orderId}:
+    get:
+      tags: [Queries]
+      operationId: getOrderById
+      summary: Lee la orden del Write Model (fuente de verdad)
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Orden encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '404':
+          description: La orden no existe
+  /orders/{orderId}/pay:
+    put:
+      tags: [Commands]
+      operationId: payOrder
+      summary: Paga una orden PENDING
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Orden pagada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatusResponse'
+        '404':
+          description: La orden no existe
+        '409':
+          description: La orden no esta PENDING
+  /orders/{orderId}/cancel:
+    put:
+      tags: [Commands]
+      operationId: cancelOrder
+      summary: Cancela una orden PENDING
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Orden cancelada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatusResponse'
+        '404':
+          description: La orden no existe
+        '409':
+          description: La orden no esta PENDING
+  /orders/{orderId}/summary:
+    get:
+      tags: [Queries]
+      operationId: getOrderSummaryById
+      summary: Lee el resumen desnormalizado del Read Model
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Resumen encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderSummaryResponse'
+        '404':
+          description: Todavia no proyectado (consistencia eventual) o inexistente
+  /customers/{customerId}/orders:
+    get:
+      tags: [Queries]
+      operationId: getOrderSummariesByCustomer
+      summary: Resumenes de las ordenes de un cliente (Read Model)
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        '200':
+          description: Lista (posiblemente vacia)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrderSummaryResponse'
+  /customers/{customerId}/stats:
+    get:
+      tags: [Queries]
+      operationId: getCustomerStats
+      summary: Acumulados del cliente (Read Model)
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        '200':
+          description: Estadisticas encontradas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerStatsResponse'
+        '404':
+          description: Sin datos proyectados para el cliente
+  /_debug/events:
+    post:
+      tags: [Debug]
+      operationId: deliverEvent
+      summary: Simula un consumer de broker entregando un evento al projector
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliverEventRequest'
+      responses:
+        '200':
+          description: Evento entregado (si falla la proyeccion, va a la Dead Letter Queue)
+  /_debug/dead-letters:
+    get:
+      tags: [Debug]
+      operationId: findDeadLetters
+      summary: Eventos que fallaron al proyectarse
+      responses:
+        '200':
+          description: Lista de dead letters
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeadLetterResponse'
+  /_debug/reconcile:
+    get:
+      tags: [Debug]
+      operationId: findOrdersMissingFromReadModel
+      summary: Ordenes del Write Model que nunca llegaron al Read Model
+      responses:
+        '200':
+          description: Reporte de reconciliacion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+components:
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      schema:
+        type: string
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [PENDING, PAID, CANCELLED]
+    OrderEventType:
+      type: string
+      enum: [ORDER_CREATED, ORDER_PAID, ORDER_CANCELLED]
+    OrderItemRequest:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: string
+          example: p1
+        quantity:
+          type: integer
+          minimum: 1
+          example: 2
+    CreateOrderRequest:
+      type: object
+      required: [customerId, items]
+      properties:
+        customerId:
+          type: string
+          example: c1
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItemRequest'
+    CreateOrderResponse:
+      type: object
+      properties:
+        orderId:
+          type: string
+    OrderStatusResponse:
+      type: object
+      properties:
+        orderId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+    OrderItemResponse:
+      type: object
+      properties:
+        productId:
+          type: string
+        quantity:
+          type: integer
+    OrderResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        customerId:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItemResponse'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        createdAt:
+          type: string
+          format: date-time
+    OrderSummaryLineResponse:
+      type: object
+      properties:
+        name:
+          type: string
+        quantity:
+          type: integer
+        subtotal:
+          type: number
+    OrderSummaryResponse:
+      type: object
+      properties:
+        orderId:
+          type: string
+        customerId:
+          type: string
+        customerName:
+          type: string
+        total:
+          type: number
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderSummaryLineResponse'
+    CustomerStatsResponse:
+      type: object
+      properties:
+        customerId:
+          type: string
+        orderCount:
+          type: integer
+        totalAmount:
+          type: number
+    DeliverEventRequest:
+      type: object
+      required: [eventId, type, orderId]
+      properties:
+        eventId:
+          type: string
+        type:
+          $ref: '#/components/schemas/OrderEventType'
+        orderId:
+          type: string
+    DeadLetterResponse:
+      type: object
+      properties:
+        eventId:
+          type: string
+        type:
+          $ref: '#/components/schemas/OrderEventType'
+        orderId:
+          type: string
+        errorMessage:
+          type: string
+    ReconciliationResponse:
+      type: object
+      properties:
+        missingCount:
+          type: integer
+        missingOrderIds:
+          type: array
+          items:
+            type: string
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
