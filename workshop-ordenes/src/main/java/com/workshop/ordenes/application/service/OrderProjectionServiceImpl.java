@@ -67,8 +67,9 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
                 .onErrorResume(error -> {
                     // TODO Paso 8: en vez de solo loguear, guardar el evento fallido en la Dead Letter Queue
                     //              devolviendo sendToDeadLetterQueue(event, error).
-                    LogUtil.logProjectionFailure(log, event, error);
-                    return Mono.empty();
+                    //LogUtil.logProjectionFailure(log, event, error);
+                    return sendToDeadLetterQueue(event, error);
+                    //return Mono.empty();
                 });
     }
 
@@ -176,7 +177,14 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      * con deadLetterOutputPort.saveDeadLetter(...).then().
      */
     private Mono<Void> sendToDeadLetterQueue(OrderEvent event, Throwable error) {
-        throw new UnsupportedOperationException("TODO Paso 8: sendToDeadLetterQueue");
+        LogUtil.logProjectionFailure(log, event, error);
+        return deadLetterOutputPort.saveDeadLetter(
+            DeadLetter.builder()
+                .event(event)
+                .errorMessage(error.getMessage())
+                .build()
+            )
+            .then();
     }
 
     /**
@@ -186,7 +194,13 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      */
     @Override
     public Mono<ReconciliationReport> findOrdersMissingFromReadModel() {
-        throw new UnsupportedOperationException("TODO Paso 8: findOrdersMissingFromReadModel");
+        return orderOutputPort.findAllOrders()
+                .flatMap(order -> orderSummaryOutputPort.findSummaryByOrderId(order.getId())
+                        .hasElement()
+                        .filter(hasSummary -> !hasSummary)
+                        .map(hasNoSummary -> order.getId()))
+                .collectList()
+                .map(ids -> new ReconciliationReport(ids.size(), ids));
     }
 
     /** Ya implementado. */
