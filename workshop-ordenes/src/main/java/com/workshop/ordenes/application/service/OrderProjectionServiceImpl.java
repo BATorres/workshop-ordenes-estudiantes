@@ -6,11 +6,13 @@ import com.workshop.ordenes.application.output.port.DeadLetterOutputPort;
 import com.workshop.ordenes.application.output.port.OrderOutputPort;
 import com.workshop.ordenes.application.output.port.OrderSummaryOutputPort;
 import com.workshop.ordenes.application.output.port.OutboxOutputPort;
+import com.workshop.ordenes.domain.CustomerStats;
 import com.workshop.ordenes.domain.DeadLetter;
 import com.workshop.ordenes.domain.Order;
 import com.workshop.ordenes.domain.OrderEvent;
 import com.workshop.ordenes.domain.OrderEventType;
 import com.workshop.ordenes.domain.ReconciliationReport;
+import com.workshop.ordenes.infrastructure.exception.OrderNotFoundException;
 import com.workshop.ordenes.util.LogUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -82,17 +84,28 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      *      Pista: flatMap(alreadyProcessed -> alreadyProcessed ? ... : ...) y .then(Mono.defer(() -> ...)).
      */
     private Mono<Void> updateReadModel(OrderEvent event) {
-        throw new UnsupportedOperationException("TODO Paso 5: updateReadModel");
+        return loadOrderOrFail(event).flatMap(order -> applyEventToReadModel(event.getType(), order));
     }
 
     /** TODO Paso 5: orderOutputPort.findOrderById(...) + switchIfEmpty(Mono.error(new OrderNotFoundException(...))). */
     private Mono<Order> loadOrderOrFail(OrderEvent event) {
-        throw new UnsupportedOperationException("TODO Paso 5: loadOrderOrFail");
+        return orderOutputPort.findOrderById(event.getOrderId())
+                .switchIfEmpty(Mono.error(new OrderNotFoundException(event.getOrderId())));
     }
 
     /** TODO Paso 5: switch sobre el tipo de evento -> projectOrderCreated / projectStatusChange / projectOrderCancelled. */
     private Mono<Void> applyEventToReadModel(OrderEventType eventType, Order order) {
-        throw new UnsupportedOperationException("TODO Paso 5: applyEventToReadModel");
+        switch (eventType) {
+            case ORDER_CREATED:
+                return projectOrderCreated(order);
+            case ORDER_PAID:
+                return projectStatusChange(order);
+            case ORDER_CANCELLED:
+                return projectOrderCancelled(order);
+            default:
+                break;
+        }
+        return Mono.empty(); // en caso de evento desconocido, no hacer nada
     }
 
     // ------------------------------------------------------------------ PASO 5: una proyeccion por tipo de evento
@@ -101,12 +114,17 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      * TODO Paso 5: orderSummaryAssembler.assemble(order) -> saveSummary -> addOrderToCustomerStats(customerId, total).
      */
     private Mono<Void> projectOrderCreated(Order order) {
-        throw new UnsupportedOperationException("TODO Paso 5: projectOrderCreated");
+        return orderSummaryAssembler.assemble(order)
+                .flatMap(orderSummaryOutputPort::saveSummary)
+                .flatMap(orderSummary -> addOrderToCustomerStats(order.getCustomerId(), orderSummary.getTotal()))
+                .then();
     }
 
     /** TODO Paso 5: findSummaryByOrderId -> summary.withStatus(order.getStatus()) -> saveSummary. */
     private Mono<Void> projectStatusChange(Order order) {
-        throw new UnsupportedOperationException("TODO Paso 5: projectStatusChange");
+        return orderSummaryOutputPort.findSummaryByOrderId(order.getId())
+                .flatMap(summary -> orderSummaryOutputPort.saveSummary(summary.withStatus(order.getStatus())))
+                .then();
     }
 
     /**
@@ -114,7 +132,10 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      * de los acumulados del cliente con removeOrderFromCustomerStats(customerId, summary.getTotal()).
      */
     private Mono<Void> projectOrderCancelled(Order order) {
-        throw new UnsupportedOperationException("TODO Paso 5: projectOrderCancelled");
+        return orderSummaryOutputPort.findSummaryByOrderId(order.getId())
+                .flatMap(summary -> orderSummaryOutputPort.saveSummary(summary.withStatus(order.getStatus()))
+                .then(removeOrderFromCustomerStats(order.getCustomerId(), summary.getTotal())))
+                .then();
     }
 
     /**
@@ -122,12 +143,20 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      *      .map(stats -> stats.withOrderAdded(orderTotal)).flatMap(customerStatsOutputPort::saveStats).then().
      */
     private Mono<Void> addOrderToCustomerStats(String customerId, BigDecimal orderTotal) {
-        throw new UnsupportedOperationException("TODO Paso 5: addOrderToCustomerStats");
+        return customerStatsOutputPort.findStatsByCustomerId(customerId)
+                .defaultIfEmpty(CustomerStats.empty(customerId))
+                .map(stats -> stats.withOrderAdded(orderTotal))
+                .flatMap(customerStatsOutputPort::saveStats)
+                .then();
     }
 
     /** TODO Paso 5: igual que addOrderToCustomerStats pero con stats.withOrderRemoved(orderTotal). */
     private Mono<Void> removeOrderFromCustomerStats(String customerId, BigDecimal orderTotal) {
-        throw new UnsupportedOperationException("TODO Paso 5: removeOrderFromCustomerStats");
+        return customerStatsOutputPort.findStatsByCustomerId(customerId)
+                .defaultIfEmpty(CustomerStats.empty(customerId))
+                .map(stats -> stats.withOrderRemoved(orderTotal))
+                .flatMap(customerStatsOutputPort::saveStats)
+                .then();
     }
 
     // ------------------------------------------------------------------ PASO 8: fallas y reconciliacion
