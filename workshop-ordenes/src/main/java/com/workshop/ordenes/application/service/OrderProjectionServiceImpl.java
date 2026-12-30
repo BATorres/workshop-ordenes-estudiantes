@@ -84,7 +84,17 @@ public class OrderProjectionServiceImpl implements OrderProjectionInputPort {
      *      Pista: flatMap(alreadyProcessed -> alreadyProcessed ? ... : ...) y .then(Mono.defer(() -> ...)).
      */
     private Mono<Void> updateReadModel(OrderEvent event) {
-        return loadOrderOrFail(event).flatMap(order -> applyEventToReadModel(event.getType(), order));
+        return outboxOutputPort.isEventProcessed(event.getEventId())
+                .flatMap(alreadyProcessed -> {
+                    if (alreadyProcessed) {
+                        LogUtil.logDuplicateEventSkipped(log, event);
+                        return Mono.empty();
+                    } else {
+                        return loadOrderOrFail(event)
+                                .flatMap(order -> applyEventToReadModel(event.getType(), order))
+                                .then(Mono.defer(() -> outboxOutputPort.markEventAsProcessed(event.getEventId())));
+                    }
+                });
     }
 
     /** TODO Paso 5: orderOutputPort.findOrderById(...) + switchIfEmpty(Mono.error(new OrderNotFoundException(...))). */
